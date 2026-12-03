@@ -659,9 +659,11 @@
         <p class="hint" id="pRecWhat" style="margin:0 0 6px">준비되면 녹음을 시작하세요</p>
         <p id="pRecClock" style="margin:0;font-size:44px;font-weight:600;letter-spacing:.02em;font-variant-numeric:tabular-nums;color:var(--ink)">00:00</p>
         <p class="hint" id="pRecSize" style="margin:10px 0 0"></p>
+        <p class="hint" id="pRecTip" style="margin:7px 0 0;color:var(--accent)">학생이 한 답을 마칠 때마다 <b>「질문·답변 하나 끝」</b>을 눌러 주세요. 녹음은 끊기지 않고, 그 자리에서 토막만 나뉩니다. 말이 끝난 데서 끊기니 받아쓰기가 훨씬 정확해집니다.</p>
         <div class="row" style="justify-content:center;margin-top:24px">
           <button class="btn" id="pStartBtn" type="button">녹음 시작</button>
           <button class="btn" id="pResumeBtn" type="button" style="display:none">이어서 녹음</button>
+          <button class="btn" id="pNextBtn" type="button" style="display:none">질문·답변 하나 끝 · 다음으로</button>
           <button class="btn ghost" id="pPauseBtn" type="button" style="display:none">잠시 멈춤</button>
           <button class="btn" id="pStopBtn" type="button" style="display:none">면접이 끝났습니다 · 글로 옮기기</button>
           <button class="btn ghost small" id="pCancelBtn" type="button">그만두기</button>
@@ -875,7 +877,7 @@
     return Math.floor(녹음한도 / 초당 / 60);
   }
 
-  var 화면판 = 6;   // prompts.js 의 판과 같아야 짝이 맞는다
+  var 화면판 = 8;   // prompts.js 의 판과 같아야 짝이 맞는다
 
   /* 상태 — 메모리에만. localStorage 등 저장소를 쓰지 않습니다. */
   var rawText = "", cleanText = "", extraWords = [], editing = false;
@@ -1770,7 +1772,7 @@
     소리주소: null, 보기: "고치기",
     토막들: [], 담긴바이트: 0, 끝낼까: false, 토막시작: 0,
     통짜기: null, 통짜조각: [],
-    상태: "대기", 쉰누적: 0, 쉰시작: 0,
+    상태: "대기", 쉰누적: 0, 쉰시작: 0, 손으로끊은수: 0,
     말하기: null, 대화: []
   };
 
@@ -1867,9 +1869,11 @@
     var el = $("pQualHint");
     if (!el) return;
     var 토막분 = Math.round(토막길이 / 60 * 10) / 10;
-    /* 토막마다 두 번 부른다 — 받아쓰기 한 번, 누가 한 말인지 가르기 한 번. */
-    el.textContent = "길이에 제한은 없습니다. " + 토막분 + "분씩 나눠 보내며, 10분 면접이면 "
-                   + (Math.ceil(600 / 토막길이) * 2) + "번쯤 부릅니다. 소리가 또렷하지 않으면 음질을 올려 보세요.";
+    /* 「질문·답변 하나 끝」을 눌러 끊으면 토막마다 한 번,
+       안 누르고 시계에 맡기면 토막마다 두 번 부른다. */
+    el.textContent = "길이에 제한은 없습니다. 문답마다 끊어 주시면 문답 하나에 한 번씩 부르고, "
+                   + "안 끊으시면 " + 토막분 + "분마다 두 번씩 부릅니다. "
+                   + "소리가 또렷하지 않으면 음질을 올려 보세요.";
   }
 
   /* 「지금 녹음하기」는 대기 화면까지만 연다.
@@ -1898,6 +1902,7 @@
       짝.줄기 = 줄기;
       짝.토막들 = []; 짝.담긴바이트 = 0; 짝.끝낼까 = false;
       짝.시작시각 = Date.now(); 짝.쉰누적 = 0; 짝.쉰시작 = 0;
+      짝.손으로끊은수 = 0; 짝.손으로끊음 = false;
       짝.상태 = "녹음";
       통짜걸기(줄기);
       녹음기걸기(0);
@@ -1923,7 +1928,15 @@
     };
     녹.onstop = function(){
       if (모음.length)
-        짝.토막들.push({ blob: new Blob(모음, { type: 녹.mimeType || "audio/webm" }), 시작초: 시작초 });
+        짝.토막들.push({
+          blob: new Blob(모음, { type: 녹.mimeType || "audio/webm" }),
+          시작초: 시작초,
+          길이초: Math.max(1, 짝경과초() - 시작초),
+          /* 사람이 「질문·답변 하나 끝」을 눌러 끊었으면 그 토막은 묻고 답한 한 쌍이다.
+             시계에 걸려 저절로 끊긴 토막은 말 한복판에서 잘렸을 수 있으므로 그렇게 보지 않는다. */
+          한쌍: !!짝.손으로끊음
+        });
+      짝.손으로끊음 = false;
       모음 = [];
       if (짝.끝낼까){
         줄기끄기(짝.줄기); 짝.줄기 = null;
@@ -1971,6 +1984,7 @@
   function 녹음단추들(){
     var 상태 = 짝.상태;
     [["pStartBtn", 상태 === "대기"],
+     ["pNextBtn", 상태 === "녹음"],
      ["pPauseBtn", 상태 === "녹음"],
      ["pStopBtn",  상태 !== "대기"],
      ["pResumeBtn", 상태 === "멈춤"]].forEach(function(쌍){
@@ -1982,6 +1996,7 @@
       : 상태 === "멈춤" ? "멈춰 있습니다 — 이어서 녹음을 누르면 계속됩니다"
       : "녹음하고 있습니다";
     $("pRecClock").style.opacity = (상태 === "멈춤") ? "0.45" : "1";
+    $("pRecTip").style.display = (상태 === "녹음") ? "" : "none";
   }
 
   function 잠시멈춤(){
@@ -2008,9 +2023,21 @@
     짝시계갱신();
   }
 
-  function 토막바꾸기(){
+  function 토막바꾸기(손으로){
     if (!짝.녹음기 || 짝.녹음기.state === "inactive") return;
+    짝.손으로끊음 = !!손으로;
     try { 짝.녹음기.stop(); } catch (e) {}     // onstop 이 다음 토막을 켠다
+  }
+
+  /* 「질문·답변 하나 끝」 — 녹음은 그대로 두고 토막만 끊는다.
+     말이 끝난 자리에서 끊기므로 문장이 반 토막 나지 않는다.
+     짧고 짜임이 뻔한 토막이 되어 받아쓰기가 훨씬 수월해진다. */
+  function 다음질문으로(){
+    if (짝.상태 !== "녹음") return;
+    if (짝경과초() - 짝.토막시작 < 3) return;      // 잘못 두 번 눌렀을 때
+    짝.손으로끊은수 += 1;
+    토막바꾸기(true);
+    짝시계갱신();
   }
 
   /* 녹음한 시간만 센다. 멈춰 있던 동안은 빼야
@@ -2027,12 +2054,16 @@
     if (짝.상태 !== "녹음") return;          // 멈춰 있으면 시계도 토막도 그대로
 
     var MB = Math.round(짝.담긴바이트 / 1024 / 1024 * 10) / 10;
-    var 토막수 = 짝.토막들.length + 1;
-    $("pRecSize").textContent = (짝.담긴바이트 ? MB + "MB · " : "") + "토막 " + 토막수 + "개째";
+    /* 손으로 끊고 있으면 문답 수만 보여 준다.
+       토막 수는 시계에 걸려 저절로 끊긴 것까지 섞여 세기에, 보는 사람을 헷갈리게 한다. */
+    $("pRecSize").textContent = (짝.담긴바이트 ? MB + "MB · " : "")
+      + (짝.손으로끊은수
+          ? "문답 " + 짝.손으로끊은수 + "개 담음"
+          : "토막 " + (짝.토막들.length + 1) + "개째");
 
     /* 토막 길이를 넘기면 녹음기를 끊었다 다시 켠다.
        소리는 이어지고, 보낼 때만 여러 개로 나뉜다. */
-    if (초 - 짝.토막시작 >= 토막길이) 토막바꾸기();
+    if (초 - 짝.토막시작 >= 토막길이) 토막바꾸기(false);
 
     /* 아주 길어지면 메모리가 버겁다. 넉넉히 두되 끝은 둔다. */
     if (초 >= 60 * 60){
@@ -2051,6 +2082,7 @@
     짝.버릴까 = !!버릴까;
     짝.끝낼까 = true;
     짝.잰시간 = 짝경과초();
+    짝.손으로끊음 = true;        // 마지막 토막도 답이 끝난 자리에서 닫힌다
     통짜끄기();
 
     var 녹 = 짝.녹음기;
@@ -2172,7 +2204,7 @@
     짝보이기("pairWork");
     짝알림("pWorkStatus", "");
 
-    var 모인대화 = [], 말하기들 = [], 잘린적 = false, 가르기놓친적 = false;
+    var 모인대화 = [], 말하기들 = [], 잘린적 = false, 가르기놓친적 = false, 지어낸수 = 0;
     var 대학 = $("pUnivIn").value.trim(), 학과 = $("pMajorIn").value.trim();
     /* 다시 옮길 수 있도록 토막을 그대로 둔다. 창을 닫으면 사라진다. */
     짝.쓴토막 = 토막; 짝.전체초 = 전체초;
@@ -2199,6 +2231,7 @@
         if (r.말하기 && r.말하기.속도) 말하기들.push(r.말하기);
         if (r.__잘림) 잘린적 = true;
         if (r.__가르기실패) 가르기놓친적 = true;
+        if (r.__지어낸수) 지어낸수 += r.__지어낸수;
         return 하나(i + 1);
       });
     }
@@ -2220,8 +2253,8 @@
       다시옮기기칸갱신();
 
       var 빈틈 = 빈구간찾기(대화, 전체초);
-      짝알림("pTextStatus", 알릴말(잘린적, 빈틈, 가르기놓친적),
-             !!(잘린적 || 빈틈.length || 가르기놓친적));
+      짝알림("pTextStatus", 알릴말(잘린적, 빈틈, 가르기놓친적, 지어낸수),
+             !!(잘린적 || 빈틈.length || 가르기놓친적 || 지어낸수));
     }).catch(function(e){
       var m = String((e && e.message) || e);
       짝보이기("pairSetup");
@@ -2270,8 +2303,11 @@
     return 빈틈;
   }
 
-  function 알릴말(잘린적, 빈틈, 가르기놓친적){
+  function 알릴말(잘린적, 빈틈, 가르기놓친적, 지어낸수){
     var 말 = [];
+    if (지어낸수)
+      말.push("녹음에 없는 말이 " + 지어낸수 + "군데 섞여 있어 걷어냈습니다. "
+            + "그 자리의 말이 빠졌을 수 있으니 녹음을 들어보고 채워 주세요.");
     if (가르기놓친적)
       말.push("누가 한 말인지 가르지 못해 모두 「학생」으로 적어 두었습니다. "
             + "받아쓴 내용은 그대로이니 이름표만 고쳐 주세요.");
@@ -2298,20 +2334,43 @@
         throw new Error("토막 하나가 한도(" + 한도MB + "MB)를 넘었습니다. "
                       + "음질을 낮추거나 config.js 의 토막길이_초 를 줄여 보세요.");
       }
-      /* 1걸음 — 글로만 받는다. 스키마를 주지 않는다. */
-      return callGemini(
-        window.PROMPTS.듣고적기프롬프트(대학, 학과),
-        키읽기(), 모델, 다시알림, null,
-        { parts: [{ inline_data: { mime_type: 형식, data: 자료 } }],
-          temperature: 0.1, 최대출력: 32768, 글로받기: true }
-      );
-    }).then(function(받아쓴글){
+      /* 토막이 짧고 짜임이 뻔하면 한 번에 끝낸다.
+         「질문·답변 하나 끝」을 눌러 끊은 2분 이하 토막이 그렇다.
+         모델이 버거워할 양이 아니라서, 두 번 부르는 값을 치를 까닭이 없다. */
+      if (토막.한쌍 && (토막.길이초 || 999) <= 150){
+        return callGemini(
+          window.PROMPTS.짧은토막프롬프트(대학, 학과),
+          키읽기(), 모델, 다시알림, 녹음대화스키마,
+          { parts: [{ inline_data: { mime_type: 형식, data: 자료 } }],
+            temperature: 0.1, 최대출력: 16384 }
+        ).then(parseJson).then(function(r){
+          r = r || {};
+          if (!(r.대화 || []).length) r.__짧은길실패 = true;
+          return r;
+        }).catch(function(){ return { __짧은길실패: true }; })
+         .then(function(r){
+           if (!r.__짧은길실패) return r;
+           return 두걸음으로(자료, 형식, 모델, 대학, 학과, 토막, 다시알림);   // 안 되면 길게 돌아간다
+         });
+      }
+      return 두걸음으로(자료, 형식, 모델, 대학, 학과, 토막, 다시알림);
+    });
+  }
+
+  /* 긴 토막은 두 걸음으로 나눈다. 짧은 길이 실패했을 때도 여기로 온다. */
+  function 두걸음으로(자료, 형식, 모델, 대학, 학과, 토막, 다시알림){
+    return callGemini(
+      window.PROMPTS.듣고적기프롬프트(대학, 학과, !!토막.한쌍),
+      키읽기(), 모델, 다시알림, null,
+      { parts: [{ inline_data: { mime_type: 형식, data: 자료 } }],
+        temperature: 0.1, 최대출력: 32768, 글로받기: true }
+    ).then(function(받아쓴글){
       var 글 = 울타리걷기(받아쓴글);
       if (!글) return { 대화: [] };
 
       /* 2걸음 — 받아쓴 글만 보내 가른다. */
       return callGemini(
-        window.PROMPTS.가르기프롬프트(글, 대학, 학과),
+        window.PROMPTS.가르기프롬프트(글, 대학, 학과, !!토막.한쌍),
         키읽기(), 모델, 다시알림, 녹음대화스키마,
         { temperature: 0.1, 최대출력: 32768 }
       ).then(parseJson).then(function(r){
@@ -2319,12 +2378,50 @@
         /* 가르기가 빈손으로 오면 받아쓴 글이라도 건진다.
            내용을 통째로 잃는 것보다 역할이 뭉뚱그려진 편이 낫다. */
         if (!(r.대화 || []).length){ r.대화 = 글나눠담기(글); r.__가르기실패 = true; }
+
+        /* 받아쓴 글에 없는 말이 섞여 있으면 2걸음이 지어낸 것이다.
+           그 말들을 버리고 받아쓴 글만 남긴다. 많이 어긋나면 통째로 되돌린다. */
+        var 지어낸것 = 지어낸말찾기(r.대화, 글);
+        if (지어낸것.length){
+          r.__지어낸수 = 지어낸것.length;
+          if (지어낸것.length > (r.대화.length / 2)){
+            r.대화 = 글나눠담기(글);           // 절반 넘게 어긋나면 믿을 수 없다
+            r.__가르기실패 = true;
+          } else {
+            var 버릴자리 = {};
+            지어낸것.forEach(function(x){ 버릴자리[x.자리] = true; });
+            r.대화 = r.대화.filter(function(_, i){ return !버릴자리[i]; });
+          }
+        }
         r.__받아쓴글 = 글;
         return r;
       }).catch(function(){
         return { 대화: 글나눠담기(글), __받아쓴글: 글, __가르기실패: true };
       });
     });
+  }
+
+  /* 2걸음이 낸 말이 1걸음에서 받아쓴 글에 실제로 있는지 대조한다.
+     프롬프트로 "지어내지 마라" 해도 모델은 종종 지어낸다.
+     글자가 실제로 있는지 보는 것이 가장 확실하다.
+     띄어쓰기·문장부호는 2걸음이 손보므로 빼고 견준다. */
+  function 글자만(글){
+    return String(글 == null ? "" : 글)
+      .replace(/\(알아듣지 못함\)|\(겹쳐 들림\)|\(누구 말인지 모름\)/g, "")
+      .replace(/[\s.,!?·…""''「」()\[\]~\-]/g, "");
+  }
+
+  /* 받아쓴 글에 없는 말을 찾아낸다. 짧은 맞장구는 우연히 안 맞을 수 있어 건너뛴다. */
+  function 지어낸말찾기(대화, 받아쓴글){
+    var 바탕 = 글자만(받아쓴글);
+    if (!바탕) return [];
+    var 나온것 = [];
+    (대화 || []).forEach(function(t, i){
+      var 말 = 글자만(t.말);
+      if (말.length < 8) return;              // 너무 짧으면 판단하지 않는다
+      if (바탕.indexOf(말) < 0) 나온것.push({ 자리: i, 말: String(t.말 || "").trim() });
+    });
+    return 나온것;
   }
 
   /* 모델이 ```로 감싸 보내면 걷어낸다. */
@@ -2601,7 +2698,7 @@
     짝보이기("pairWork");
     짝알림("pWorkStatus", "");
 
-    var 받은것 = {}, 잘린적 = false, 가르기놓친적 = false;
+    var 받은것 = {}, 잘린적 = false, 가르기놓친적 = false, 지어낸수 = 0;
     function 하나(k){
       if (k >= 할것.length) return Promise.resolve();
       var i = 할것[k];
@@ -2613,6 +2710,7 @@
         받은것[i] = r;
         if (r.__잘림) 잘린적 = true;
         if (r.__가르기실패) 가르기놓친적 = true;
+        if (r.__지어낸수) 지어낸수 += r.__지어낸수;
         return 하나(k + 1);
       });
     }
@@ -2656,7 +2754,7 @@
       다시옮기기칸갱신();
 
       var 빈틈 = 빈구간찾기(대화, 짝.전체초);
-      var 말 = 알릴말(잘린적, 빈틈, 가르기놓친적);
+      var 말 = 알릴말(잘린적, 빈틈, 가르기놓친적, 지어낸수);
       짝알림("pTextStatus", 말 || "다시 옮겼습니다.", !!말);
     }).catch(function(e){
       짝보이기("pairText");
@@ -2751,6 +2849,7 @@
   $("pTestBtn").addEventListener("click", 시험녹음);
   $("pGoRec").addEventListener("click", 짝녹음준비);
   $("pStartBtn").addEventListener("click", 짝녹음시작);
+  $("pNextBtn").addEventListener("click", 다음질문으로);
   $("pPauseBtn").addEventListener("click", 잠시멈춤);
   $("pResumeBtn").addEventListener("click", 이어녹음);
   $("pStopBtn").addEventListener("click", function(){ 짝녹음끝(false); });
